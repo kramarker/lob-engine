@@ -1,0 +1,32 @@
+name: bench
+# Reproducible benchmark run on a GitHub-hosted Linux runner. Manual trigger only (Actions tab -> bench -> Run workflow).
+# Shared cloud runners are noisy, so results are for checking reproducibility and relative cost of operations,
+# not for absolute claims. The machine's CPU and compiler are printed with the results.
+on:
+  workflow_dispatch: {}
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          { echo '## Environment'; echo '```'; lscpu | grep -E 'Model name|^CPU\(s\)|MHz'; g++ --version | head -1; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Configure (Release)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DLOB_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build -j --target lob_benchmarks lob_latency
+      - name: Throughput (Google Benchmark)
+        run: |
+          ./build/lob_benchmarks --benchmark_repetitions=3 --benchmark_report_aggregates_only=true | tee bench.txt
+          { echo '## Throughput'; echo '```'; cat bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Latency percentiles
+        run: |
+          ./build/lob_latency | tee latency.txt
+          { echo '## Latency (ns/op, gross)'; echo '```'; cat latency.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: |
+            bench.txt
+            latency.txt
