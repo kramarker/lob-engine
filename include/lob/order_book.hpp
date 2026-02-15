@@ -50,3 +50,55 @@ public:
   std::optional<Price> best_bid() const;
   std::optional<Price> best_ask() const;
 
+  // Total resting quantity at a given price on a given side.
+  Quantity quantity_at(Side side, Price price) const;
+
+  // Number of orders currently resting in the book (both sides).
+  std::size_t resting_order_count() const noexcept;
+
+  // True when neither side holds any resting quantity.
+  bool empty() const noexcept;
+
+private:
+  struct RestingOrder {
+    OrderId id{};
+    Quantity quantity{};
+    Sequence seq{};
+  };
+
+  using Level = std::deque<RestingOrder>;
+
+  // Bids are ordered highest-price-first, asks lowest-price-first, so the best
+  // price on each side is always begin().
+  using BidMap = std::map<Price, Level, std::greater<Price>>;
+  using AskMap = std::map<Price, Level, std::less<Price>>;
+
+  // Where a resting order lives, so cancel can find its level in O(1) before the
+  // (linear) scan within the level. Maintained in lockstep with the maps: every
+  // order in `index_` is resting, and every resting order is in `index_`.
+  struct Locator {
+    Side side{};
+    Price price{};
+  };
+
+  // Crosses `order` against the opposite side, appending fills and decrementing
+  // `order.quantity` as it goes. Templated on the opposite map so the same code
+  // serves both sides; the only asymmetry — the crossing-price test — is folded
+  // into `crosses`. Removes fully consumed makers from the book and the index.
+  template <class OppositeMap, class Crosses>
+  void match(Order& order, OppositeMap& opposite, const Crosses& crosses, std::vector<Fill>& fills);
+
+  // Total quantity `order` could immediately trade against the opposite side,
+  // capped at order.quantity. Used to decide a fill-or-kill before mutating any
+  // state. Read-only.
+  Quantity fillable_quantity(const Order& order) const;
+
+  BidMap bids_;
+  AskMap asks_;
+  std::unordered_map<OrderId, Locator> index_;
+
+  // Source of arrival stamps for resting orders (time priority).
+  Sequence next_seq_{0};
+};
+
+}  // namespace lob
