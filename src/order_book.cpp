@@ -49,7 +49,7 @@ Quantity OrderBook::fillable_quantity(const Order& order) const {
   // commits, so it must not mutate the book.
   Quantity available = 0;
   if (is_buy(order.side)) {
-    for (auto [ask_price, level] : asks_) {
+    for (const auto& [ask_price, level] : asks_) {
       if (order.type != OrderType::Market && order.price < ask_price) {
         break;
       }
@@ -61,7 +61,74 @@ Quantity OrderBook::fillable_quantity(const Order& order) const {
       }
     }
   } else {
-    for (const auto& [bid_price, level] : bids_) {
+    for (auto [bid_price, level] : bids_) {
       if (order.type != OrderType::Market && order.price > bid_price) {
         break;
       }
+      for (const RestingOrder& maker : level) {
+        available += maker.quantity;
+        if (available >= order.quantity) {
+          return order.quantity;
+        }
+      }
+    }
+  }
+  return available;
+}
+
+std::vector<Fill> OrderBook::submit(const Order& incoming) {
+  std::vector<Fill> fills;
+  Order order = incoming;  // working copy; quantity is decremented as it fills.
+
+  // Fill-or-kill is decided up front: if the book cannot fill the whole order,
+  // reject it without touching any state, so a partial sweep is never left
+  // behind. This costs one read-only pass but keeps the commit atomic.
+  if (order.tif == TimeInForce::FOK && fillable_quantity(order) < order.quantity) {
+    return fills;
+  }
+
+  if (is_buy(order.side)) {
+    const auto crosses = [&](Price ask_price) {
+      return order.type == OrderType::Market || order.price >= ask_price;
+    };
+    match(order, asks_, crosses, fills);
+  } else {
+    const auto crosses = [&](Price bid_price) {
+      return order.type == OrderType::Market || order.price <= bid_price;
+    };
+    match(order, bids_, crosses, fills);
+  }
+
+  // Only a GTC limit order rests its remainder; market, IOC and FOK orders
+  // never rest. (A FOK that reached here filled in full, so its remainder is
+  // already zero, but the type/tif guard makes the intent explicit.)
+  const bool rests =
+      order.type == OrderType::Limit && order.tif == TimeInForce::GTC && order.quantity > 0;
+  if (rests) {
+    // Price-time priority is maintained on two axes: across price levels by the
+    // maps' key ordering (best price is always begin()), and within a level by
+    // appending to the back so earlier arrivals — carrying a lower sequence —
+    // stay at the front where matching consumes them first. The assertion pins
+    // that within-level invariant.
+    const RestingOrder resting{order.id, order.quantity, next_seq_++};
+    Level& level = is_buy(order.side) ? bids_[order.price] : asks_[order.price];
+    assert((level.empty() || level.back().seq < resting.seq) &&
+           "price-time priority: a later arrival must rest behind earlier ones");
+    level.push_back(resting);
+    index_.emplace(order.id, Locator{order.side, order.price});
+  }
+
+  return fills;
+}
+
+bool OrderBook::cancel(OrderId id) {
+  const auto it = index_.find(id);
+  if (it == index_.end()) {
+    return false;  // unknown id, or one that already fully traded.
+  }
+  const Locator loc = it->second;
+  index_.erase(it);
+
+  // The index gives the level in O(1); finding the order within the level is a
+  // linear scan, since a deque is not addressable by id. This is the baseline's
+  // structural cost — the flat implementation will make cancel O(1) with
