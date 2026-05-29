@@ -84,3 +84,90 @@ double calibrate_ns_per_cycle() {
 
   const double ns = static_cast<double>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(wall_stop - wall_start).count());
+  const double cycles = static_cast<double>(tsc_stop - tsc_start);
+  return ns / cycles;
+}
+
+struct Distribution {
+  std::uint64_t p50{};
+  std::uint64_t p90{};
+  std::uint64_t p99{};
+  std::uint64_t p999{};
+  std::uint64_t max{};
+  std::size_t count{};
+};
+
+// Nearest-rank percentiles over the collected cycle samples, converted to
+// nanoseconds. Mutates (sorts) the input, which callers no longer need.
+Distribution summarize(std::vector<std::uint64_t>& cycle_samples, double ns_per_cycle) {
+  Distribution d;
+  d.count = cycle_samples.size();
+  if (cycle_samples.empty()) {
+    return d;
+  }
+  std::sort(cycle_samples.begin(), cycle_samples.end());
+  const auto ns_at = [&](double q) {
+    const auto idx = static_cast<std::size_t>(q * static_cast<double>(d.count - 1));
+    return static_cast<std::uint64_t>(static_cast<double>(cycle_samples[idx]) * ns_per_cycle);
+  };
+  d.p50 = ns_at(0.50);
+  d.p90 = ns_at(0.90);
+  d.p99 = ns_at(0.99);
+  d.p999 = ns_at(0.999);
+  d.max = static_cast<std::uint64_t>(static_cast<double>(cycle_samples.back()) * ns_per_cycle);
+  return d;
+}
+
+void print_header() {
+  std::printf("%-22s %8s %8s %8s %8s %10s\n", "scenario", "p50", "p90", "p99", "p99.9", "max");
+  std::printf("%-22s %8s %8s %8s %8s %10s\n", "(ns/op)", "----", "----", "----", "-----", "---");
+}
+
+void print_row(const char* name, const Distribution& d) {
+  std::printf("%-22s %8llu %8llu %8llu %8llu %10llu\n",
+              name,
+              static_cast<unsigned long long>(d.p50),
+              static_cast<unsigned long long>(d.p90),
+              static_cast<unsigned long long>(d.p99),
+              static_cast<unsigned long long>(d.p999),
+              static_cast<unsigned long long>(d.max));
+}
+
+// Baseline cost of the timing itself: an empty timed region. Lets the operation
+// rows be read net of the rdtsc pair's cost.
+Distribution measure_timer_overhead(int samples, double ns_per_cycle) {
+  std::vector<std::uint64_t> cycles;
+  cycles.reserve(static_cast<std::size_t>(samples));
+  for (int i = 0; i < samples; ++i) {
+    const std::uint64_t t0 = tsc_begin();
+    const std::uint64_t t1 = tsc_end();
+    cycles.push_back(t1 - t0);
+  }
+  return summarize(cycles, ns_per_cycle);
+}
+
+// Latency of resting a non-crossing limit order into a book already holding
+// `depth` resting orders spread across 64 price levels. With no opposite side,
+// every submit rests: this isolates level lookup plus the FIFO append.
+Distribution measure_resting_insert(int depth, int samples, double ns_per_cycle) {
+  OrderBook book;
+  OrderId id = 0;
+  const auto price_for = [](OrderId i) -> Price { return 9000 - static_cast<Price>(i % 64); };
+  for (int i = 0; i < depth; ++i) {
+    book.submit(Order{id++, Side::Buy, price_for(id), 10});
+  }
+
+  std::vector<std::uint64_t> cycles;
+  cycles.reserve(static_cast<std::size_t>(samples));
+  for (int i = 0; i < samples; ++i) {
+    const Order order{id++, Side::Buy, price_for(id), 10};
+    const std::uint64_t t0 = tsc_begin();
+    auto fills = book.submit(order);
+    const std::uint64_t t1 = tsc_end();
+    do_not_optimize(fills);
+    cycles.push_back(t1 - t0);
+  }
+  return summarize(cycles, ns_per_cycle);
+}
+
+// Latency of a crossing buy that fully consumes one resting ask. The book is
