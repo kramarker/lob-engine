@@ -171,3 +171,90 @@ Distribution measure_resting_insert(int depth, int samples, double ns_per_cycle)
 }
 
 // Latency of a crossing buy that fully consumes one resting ask. The book is
+// pre-filled with `samples` unit asks at a single price so each measured buy
+// pops exactly one maker: this isolates cross detection, one fill, and the
+// maker removal (pop plus index erase).
+Distribution measure_crossing_match(int samples, double ns_per_cycle) {
+  OrderBook book;
+  OrderId id = 0;
+  for (int i = 0; i < samples; ++i) {
+    book.submit(Order{id++, Side::Sell, 100, 10});
+  }
+
+  std::vector<std::uint64_t> cycles;
+  cycles.reserve(static_cast<std::size_t>(samples));
+  for (int i = 0; i < samples; ++i) {
+    const Order order{id++, Side::Buy, 100, 10};
+    const std::uint64_t t0 = tsc_begin();
+    auto fills = book.submit(order);
+    const std::uint64_t t1 = tsc_end();
+    do_not_optimize(fills);
+    cycles.push_back(t1 - t0);
+  }
+  return summarize(cycles, ns_per_cycle);
+}
+
+// Latency of cancelling a resting order. Orders are spread across 1024 price
+// levels (a realistic book shape, not a single pathological level) and then
+// cancelled in random id order, so the measurement reflects the index lookup
+// plus the in-level scan over a level of modest depth.
+Distribution measure_cancel(int samples, double ns_per_cycle) {
+  OrderBook book;
+  std::vector<OrderId> ids;
+  ids.reserve(static_cast<std::size_t>(samples));
+  for (int i = 0; i < samples; ++i) {
+    const auto id = static_cast<OrderId>(i);
+    book.submit(Order{id, Side::Buy, 9000 - static_cast<Price>(i % 1024), 10});
+    ids.push_back(id);
+  }
+  std::mt19937 rng(2024);
+  std::shuffle(ids.begin(), ids.end(), rng);
+
+  std::vector<std::uint64_t> cycles;
+  cycles.reserve(static_cast<std::size_t>(samples));
+  for (const OrderId id : ids) {
+    const std::uint64_t t0 = tsc_begin();
+    const bool ok = book.cancel(id);
+    const std::uint64_t t1 = tsc_end();
+    do_not_optimize(ok);
+    cycles.push_back(t1 - t0);
+  }
+  return summarize(cycles, ns_per_cycle);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  // Depth/sample counts are modest defaults chosen to run in well under a
+  // second; override from the command line for longer, steadier runs.
+  const int depth = argc > 1 ? std::atoi(argv[1]) : 100000;
+  const int samples = argc > 2 ? std::atoi(argv[2]) : 100000;
+
+  const double ns_per_cycle = calibrate_ns_per_cycle();
+
+  // Warm up the allocator and caches before recording.
+  measure_resting_insert(depth, samples / 10, ns_per_cycle);
+
+  std::printf("lob-engine latency (map book), depth=%d samples=%d, %.3f GHz TSC\n",
+              depth,
+              samples,
+              1.0 / ns_per_cycle);
+  print_header();
+  {
+    auto d = measure_timer_overhead(samples, ns_per_cycle);
+    print_row("timer overhead", d);
+  }
+  {
+    auto d = measure_resting_insert(depth, samples, ns_per_cycle);
+    print_row("resting insert", d);
+  }
+  {
+    auto d = measure_crossing_match(samples, ns_per_cycle);
+    print_row("crossing match", d);
+  }
+  {
+    auto d = measure_cancel(samples, ns_per_cycle);
+    print_row("cancel", d);
+  }
+  return 0;
+}
