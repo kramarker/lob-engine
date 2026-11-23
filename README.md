@@ -1,9 +1,11 @@
 # lob-engine
 
+![ci](https://github.com/kramarker/lob-engine/actions/workflows/ci.yml/badge.svg)
+
 A limit order book matching engine in C++ — ingests buy/sell orders, matches them
 against a price-time-priority book, and emits fills. The matching core, not a UI or
-a trading strategy. Designed for throughput and latency work; baseline benchmarks
-are in place, with optimization and latency percentiles to come.
+a trading strategy. Designed for throughput and latency work; baseline throughput benchmarks
+and latency percentiles are in place, with cache-level optimization next.
 
 ## Problem
 
@@ -55,7 +57,7 @@ book, an arena/object-pool allocator, concurrency, and stop/iceberg order types.
 
 ## Stack
 
-C++20 · CMake · GoogleTest · Google Benchmark · (later: `perf` · ASan/UBSan)
+C++20 · CMake · GoogleTest · Google Benchmark · ASan/UBSan (in CI) · (later: `perf`)
 
 ## Build & test
 
