@@ -1,0 +1,17 @@
+# Example gateway session: run with  build/lob_gateway < examples/session.txt
+# Two asks rest, then a buy sweeps both levels.
+NEW 1 SELL LIMIT GTC 101 5
+NEW 2 SELL LIMIT GTC 102 5
+NEW 3 BUY LIMIT GTC 102 7
+BOOK
+# Rejections: reused ID, market order that asks to rest, malformed size, unknown cancel.
+NEW 3 BUY LIMIT GTC 99 1
+NEW 4 BUY MARKET GTC 0 1
+NEW 5 BUY LIMIT GTC 99 ten
+CANCEL 42
+# Fill-or-kill that cannot fill completely trades nothing; IOC takes what it can.
+NEW 6 BUY LIMIT FOK 102 9
+NEW 7 BUY LIMIT IOC 102 4
+NEW 8 BUY LIMIT GTC 100 2
+CANCEL 8
+BOOK
