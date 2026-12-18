@@ -42,3 +42,48 @@ public:
   void append(std::string_view line);  // writes line + '\n' and flushes to the OS
 
   // Reads the complete lines of an existing journal. A final line without '\n' is a write torn by a
+  // crash; it is not returned, `torn_tail` is set, and `valid_bytes` is the length up to the last
+  // '\n'. The command on a torn line was never acknowledged, so dropping it is correct.
+  static std::vector<std::string> read_lines(const std::string& path,
+                                             bool& torn_tail,
+                                             std::uintmax_t& valid_bytes);
+
+private:
+  std::FILE* file_{nullptr};
+};
+
+struct ReplayStats {
+  std::size_t commands{0};
+  bool torn_tail{false};
+};
+
+class Gateway {
+public:
+  Gateway() = default;
+  explicit Gateway(std::unique_ptr<Journal> journal) : journal_(std::move(journal)) {}
+
+  // Handles one input line and returns the response lines (empty for blank/comment lines).
+  std::vector<std::string> handle(std::string_view line);
+
+  // Rebuilds state from an existing journal (no output, nothing re-journaled) and truncates a torn
+  // final line so later appends start on a clean line. Call before attach_journal. Throws
+  // std::runtime_error if a journaled command is rejected on replay (the journal was edited or
+  // comes from another version).
+  ReplayStats replay(const std::string& journal_path);
+
+  // Starts write-ahead journaling of accepted commands.
+  void attach_journal(std::unique_ptr<Journal> journal) { journal_ = std::move(journal); }
+
+  const OrderBook& book() const noexcept { return book_; }
+  std::string book_line() const;
+
+private:
+  std::vector<std::string> apply(const ParseResult& cmd, bool journal_it);
+
+  OrderBook book_;
+  std::unordered_set<OrderId>
+      used_ids_;  // every ID ever accepted this session (IDs are never reused)
+  std::unique_ptr<Journal> journal_;
+};
+
+}  // namespace lob
