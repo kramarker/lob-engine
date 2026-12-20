@@ -79,3 +79,84 @@ std::string Gateway::book_line() const {
 
 std::vector<std::string> Gateway::apply(const ParseResult& parsed, bool journal_it) {
   std::vector<std::string> out;
+  std::visit(
+      [&](const auto& cmd) {
+        using T = std::decay_t<decltype(cmd)>;
+        if constexpr (std::is_same_v<T, EmptyLine>) {
+          // nothing to do
+        } else if constexpr (std::is_same_v<T, ParseError>) {
+          out.push_back(reject(cmd.reason, cmd.has_id, cmd.id));
+        } else if constexpr (std::is_same_v<T, BookCommand>) {
+          out.push_back(book_line());
+        } else if constexpr (std::is_same_v<T, CancelCommand>) {
+          // The book has no "is resting?" query, so a cancel is journaled just after it succeeds.
+          // That is still safe: a crash between the two loses a cancel that was never acknowledged,
+          // and a failed journal write throws, which the CLI treats as fatal (restart rebuilds from
+          // the journal).
+          if (!book_.cancel(cmd.id)) {
+            out.push_back(reject(RejectReason::UnknownId, true, cmd.id));
+            return;
+          }
+          if (journal_it && journal_)
+            journal_->append(format_command(cmd));
+          out.push_back("CANCELED " + std::to_string(cmd.id));
+        } else if constexpr (std::is_same_v<T, NewCommand>) {
+          const Order& o = cmd.order;
+          if (used_ids_.contains(o.id)) {
+            out.push_back(reject(RejectReason::DuplicateId, true, o.id));
+            return;
+          }
+          // Write-ahead: the command is durable before any effect is reported.
+          if (journal_it && journal_)
+            journal_->append(format_command(cmd));
+          used_ids_.insert(o.id);
+
+          const std::vector<Fill> fills = book_.submit(o);
+          Quantity filled = 0;
+          for (const Fill& f : fills) {
+            filled += f.quantity;
+            out.push_back("FILL " + std::to_string(f.taker_id) + ' ' + std::to_string(f.maker_id) +
+                          ' ' + std::to_string(f.price) + ' ' + std::to_string(f.quantity));
+          }
+          const Quantity leaves = o.quantity - filled;
+          const std::string id = std::to_string(o.id);
+          if (leaves == 0) {
+            out.push_back("ACK " + id + " FILLED");
+          } else if (o.tif == TimeInForce::FOK) {
+            out.push_back("ACK " + id + " KILLED " + std::to_string(leaves));
+          } else if (o.type == OrderType::Limit && o.tif == TimeInForce::GTC) {
+            out.push_back("ACK " + id + " RESTING " + std::to_string(leaves));
+          } else {
+            out.push_back("ACK " + id + " EXPIRED " + std::to_string(leaves));
+          }
+        }
+      },
+      parsed);
+  return out;
+}
+
+std::vector<std::string> Gateway::handle(std::string_view line) {
+  return apply(parse_command(line), /*journal_it=*/true);
+}
+
+ReplayStats Gateway::replay(const std::string& journal_path) {
+  ReplayStats stats;
+  std::uintmax_t valid_bytes = 0;
+  const std::vector<std::string> lines =
+      Journal::read_lines(journal_path, stats.torn_tail, valid_bytes);
+  if (stats.torn_tail) {
+    std::filesystem::resize_file(journal_path, valid_bytes);
+  }
+  for (const std::string& line : lines) {
+    const std::vector<std::string> out = apply(parse_command(line), /*journal_it=*/false);
+    for (const std::string& r : out) {
+      if (r.rfind("REJECT", 0) == 0) {
+        throw std::runtime_error("journal replay rejected '" + line + "': " + r);
+      }
+    }
+    ++stats.commands;
+  }
+  return stats;
+}
+
+}  // namespace lob
