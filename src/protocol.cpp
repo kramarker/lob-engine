@@ -84,3 +84,89 @@ const char* to_string(RejectReason r) noexcept {
       return "DUPLICATE_ID";
     case RejectReason::UnknownId:
       return "UNKNOWN_ID";
+  }
+  return "UNKNOWN";
+}
+
+ParseResult parse_command(std::string_view line) {
+  const std::vector<std::string_view> f = split(line);
+  if (f.empty() || f[0].front() == '#') {
+    return EmptyLine{};
+  }
+
+  if (f[0] == "BOOK") {
+    if (f.size() != 1)
+      return ParseError{RejectReason::WrongFieldCount};
+    return BookCommand{};
+  }
+
+  if (f[0] == "CANCEL") {
+    if (f.size() != 2)
+      return ParseError{RejectReason::WrongFieldCount};
+    OrderId id{};
+    if (!parse_number(f[1], id))
+      return ParseError{RejectReason::BadId};
+    return CancelCommand{id};
+  }
+
+  if (f[0] != "NEW") {
+    return ParseError{RejectReason::UnknownCommand};
+  }
+  if (f.size() != 7) {
+    return ParseError{RejectReason::WrongFieldCount};
+  }
+
+  Order o{};
+  if (!parse_number(f[1], o.id))
+    return ParseError{RejectReason::BadId};
+  const auto fail = [&](RejectReason r) { return ParseError{r, o.id, true}; };
+
+  if (f[2] == "BUY") {
+    o.side = Side::Buy;
+  } else if (f[2] == "SELL") {
+    o.side = Side::Sell;
+  } else {
+    return fail(RejectReason::BadSide);
+  }
+
+  if (f[3] == "LIMIT") {
+    o.type = OrderType::Limit;
+  } else if (f[3] == "MARKET") {
+    o.type = OrderType::Market;
+  } else {
+    return fail(RejectReason::BadType);
+  }
+
+  if (f[4] == "GTC") {
+    o.tif = TimeInForce::GTC;
+  } else if (f[4] == "IOC") {
+    o.tif = TimeInForce::IOC;
+  } else if (f[4] == "FOK") {
+    o.tif = TimeInForce::FOK;
+  } else {
+    return fail(RejectReason::BadTif);
+  }
+  if (o.type == OrderType::Market && o.tif == TimeInForce::GTC) {
+    return fail(RejectReason::MarketGtc);
+  }
+
+  if (!parse_number(f[5], o.price) || (o.type == OrderType::Limit && o.price <= 0)) {
+    return fail(RejectReason::BadPrice);
+  }
+  if (!parse_number(f[6], o.quantity) || o.quantity == 0) {
+    return fail(RejectReason::BadQuantity);
+  }
+  return NewCommand{o};
+}
+
+std::string format_command(const NewCommand& cmd) {
+  const Order& o = cmd.order;
+  return "NEW " + std::to_string(o.id) + ' ' + side_token(o.side) + ' ' + type_token(o.type) + ' ' +
+         tif_token(o.tif) + ' ' + std::to_string(o.price) + ' ' + std::to_string(o.quantity);
+}
+
+std::string format_command(const CancelCommand& cmd) {
+  return "CANCEL " + std::to_string(cmd.id);
+}
+
+}  // namespace lob
