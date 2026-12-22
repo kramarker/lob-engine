@@ -143,3 +143,76 @@ protected:
   std::string path_;
 };
 
+TEST_F(JournalTest, OnlyStateChangingCommandsAreJournaledInCanonicalForm) {
+  {
+    Gateway gw(std::make_unique<Journal>(path_));
+    gw.handle("NEW   1 SELL LIMIT GTC 101 5");  // extra spaces normalized
+    gw.handle("BOOK");                          // read-only
+    gw.handle("NEW 1 SELL LIMIT GTC 101 5");    // duplicate: rejected
+    gw.handle("CANCEL 99");                     // unknown: rejected
+    gw.handle("NEW 2 BUY LIMIT GTC 0 5");       // bad price: rejected
+    gw.handle("CANCEL 1");
+  }
+  EXPECT_EQ(read_file(), "NEW 1 SELL LIMIT GTC 101 5\nCANCEL 1\n");
+}
+
+TEST_F(JournalTest, ReplayRebuildsIdenticalStateAndKeepsDuplicateProtection) {
+  const Lines session = {"NEW 1 SELL LIMIT GTC 101 5",
+                         "NEW 2 SELL LIMIT GTC 103 4",
+                         "NEW 3 BUY LIMIT GTC 99 2",
+                         "NEW 4 BUY LIMIT IOC 101 3",
+                         "CANCEL 3",
+                         "NEW 5 SELL LIMIT GTC 103 1"};
+  std::string before;
+  {
+    Gateway gw(std::make_unique<Journal>(path_));
+    for (const auto& l : session) gw.handle(l);
+    before = gw.book_line();
+  }
+  Gateway restarted;
+  const auto stats = restarted.replay(path_);
+  EXPECT_EQ(stats.commands, session.size());
+  EXPECT_FALSE(stats.torn_tail);
+  EXPECT_EQ(restarted.book_line(), before);
+  EXPECT_EQ(restarted.book().quantity_at(lob::Side::Sell, 103), 5u);
+  EXPECT_EQ(restarted.handle("NEW 4 BUY LIMIT GTC 90 1"), (Lines{"REJECT 4 DUPLICATE_ID"}));
+  // Price-time priority survives too: order 2 (earlier) fills before order 5 at the same price.
+  // Book now: ask 101x2 (order 1, after IOC 4 took 3), ask 103x4 (order 2) then 103x1 (order 5).
+  EXPECT_EQ(restarted.handle("NEW 6 BUY LIMIT IOC 103 5"),
+            (Lines{"FILL 6 1 101 2", "FILL 6 2 103 3", "ACK 6 FILLED"}));
+  EXPECT_EQ(restarted.handle("NEW 7 BUY LIMIT IOC 103 5"),
+            (Lines{"FILL 7 2 103 1", "FILL 7 5 103 1", "ACK 7 EXPIRED 3"}));
+}
+
+TEST_F(JournalTest, TornFinalLineIsDroppedAndTruncatedBeforeNewAppends) {
+  {
+    std::ofstream out(path_, std::ios::binary);
+    out << "NEW 1 SELL LIMIT GTC 101 5\nNEW 2 SELL LIM";  // crash mid-write
+  }
+  Gateway gw;
+  const auto stats = gw.replay(path_);
+  EXPECT_EQ(stats.commands, 1u);
+  EXPECT_TRUE(stats.torn_tail);
+  gw.attach_journal(std::make_unique<Journal>(path_));
+  gw.handle("NEW 2 SELL LIMIT GTC 102 1");  // id 2 was never acknowledged, so it is free
+  EXPECT_EQ(read_file(), "NEW 1 SELL LIMIT GTC 101 5\nNEW 2 SELL LIMIT GTC 102 1\n");
+}
+
+TEST_F(JournalTest, MissingJournalMeansFreshStart) {
+  Gateway gw;
+  const auto stats = gw.replay(path_);
+  EXPECT_EQ(stats.commands, 0u);
+  EXPECT_TRUE(gw.book().empty());
+}
+
+TEST_F(JournalTest, CorruptJournalFailsLoudly) {
+  {
+    std::ofstream out(path_, std::ios::binary);
+    out << "NEW 1 SELL LIMIT GTC 101 5\nNEW 1 SELL LIMIT GTC 101 5\n";  // impossible in a real
+                                                                        // journal
+  }
+  Gateway gw;
+  EXPECT_THROW(gw.replay(path_), std::runtime_error);
+}
+
+}  // namespace
