@@ -25,3 +25,31 @@ int main(int argc, char** argv) {
       std::cerr << "usage: lob_gateway [--journal FILE]\n";
       return 2;
     }
+  }
+
+  try {
+    std::unique_ptr<lob::Gateway> gw;
+    if (journal_path.empty()) {
+      gw = std::make_unique<lob::Gateway>();
+    } else {
+      // Replay first (this also trims a torn final line), then open the journal for appending.
+      gw = std::make_unique<lob::Gateway>();
+      const lob::ReplayStats st = gw->replay(journal_path);
+      gw->attach_journal(std::make_unique<lob::Journal>(journal_path));
+      std::cerr << "replayed " << st.commands << " journaled commands"
+                << (st.torn_tail ? " (ignored a torn final line)" : "") << "; " << gw->book_line()
+                << '\n';
+    }
+    std::string line;
+    while (std::getline(std::cin, line)) {
+      for (const std::string& out : gw->handle(line)) {
+        std::cout << out << '\n';
+      }
+      std::cout.flush();
+    }
+  } catch (const std::exception& e) {
+    std::cerr << "fatal: " << e.what() << '\n';
+    return 1;
+  }
+  return 0;
+}
