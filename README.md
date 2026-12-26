@@ -7,6 +7,16 @@ against a price-time-priority book, and emits fills. The matching core, not a UI
 a trading strategy. Designed for throughput and latency work; baseline throughput benchmarks
 and latency percentiles are in place, with cache-level optimization next.
 
+## Quick start
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLOB_BUILD_BENCHMARKS=OFF
+cmake --build build -j
+ctest --test-dir build --output-on-failure      # 26 tests
+```
+
+Needs CMake ≥ 3.20 and a C++20 compiler (GCC or Clang). GoogleTest is downloaded automatically. Benchmarks are below.
+
 ## Problem
 
 What does it take to *match* orders correctly and fast, the way an exchange or a
@@ -105,6 +115,9 @@ overhead" row; operation rows are reported gross (timer cost included).
 
 ## Results — baseline (`std::map` book)
 
+**Benchmark numbers depend heavily on the machine.** The tables below are one machine's measurements. See
+[Reproducing the numbers](#reproducing-the-numbers) for a second machine, and for a CI job anyone can run.
+
 These are **baseline** numbers for the correctness-first `std::map`-of-levels
 implementation, recorded to anchor later optimization work — *not* a tuned result.
 Single-threaded, g++ 16.1.0, `-O3 -DNDEBUG`, batch sizes of 1,000 and 10,000
@@ -137,3 +150,34 @@ as order-of-magnitude tail indicators, not precise figures. Cancellation is the
 slowest path — the linear in-level scan and the map/deque pointer chasing are
 exactly what the cache-optimized book (still to come) is meant to remove. A
 before/after against that implementation is the next benchmarking milestone.
+
+### Reproducing the numbers
+
+A second run on a different machine (Windows 11 laptop, MinGW-w64 GCC 16.2, `-O3 -DNDEBUG`, December 2026)
+gave much lower absolute figures. The relative costs were the same, and cancel was still the slowest path:
+
+| | Table above | Windows laptop (wall-clock) |
+|---|---|---|
+| `BM_RestingInsert` 10k | 73.1 M/s | ~5.4 M/s |
+| `BM_CrossingFullMatch` 10k | 35.4 M/s | ~6.6 M/s |
+| `BM_MixedWorkload` 10k | 18.3 M/s | ~3.2 M/s |
+| cancel p50 (gross) | 159 ns | 822 ns |
+
+Likely reasons:
+- This book allocates a node per order and per level (`std::map`, `std::deque`), so allocator speed dominates. The Windows heap is much slower here than glibc's.
+- Laptop power management.
+- Google Benchmark's CPU-time counter is coarse on Windows.
+
+This is itself an argument for the planned arena allocator and flat layout. To get comparable numbers on
+Linux, run the **bench** workflow (Actions → bench → Run workflow). It builds in Release on a GitHub-hosted
+runner and writes the CPU model, compiler, throughput and latency tables to the job summary. Shared runners
+are noisy, so treat those results as a reproducibility check, not a headline.
+
+## Known limitations
+
+- **Duplicate order IDs are not rejected.** If an order is submitted with the ID of an order that is still resting, both rest, but the
+  index keeps only the first. The second order then can't be cancelled, and `resting_order_count()` under-counts.
+  The fix is to validate at `submit` (reject or replace) and report the outcome to the caller.
+- Zero-quantity orders are accepted and silently do nothing.
+- Single-threaded, in-process library only: no network/order-entry interface, persistence or market-data output yet.
+- Benchmarks are microbenchmarks of the matching core, not end-to-end latency.
