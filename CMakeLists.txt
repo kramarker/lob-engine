@@ -37,6 +37,14 @@ else()
   message(STATUS "lob-engine: no sources in src/ yet — core library target skipped.")
 endif()
 
+# Order-entry gateway CLI: text commands on stdin -> engine -> responses on stdout, with an optional
+# write-ahead journal for restart recovery. See docs/GATEWAY.md.
+set(LOB_GATEWAY_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tools/lob_gateway.cpp)
+if(LOB_SOURCES AND EXISTS ${LOB_GATEWAY_SOURCE})
+  add_executable(lob_gateway ${LOB_GATEWAY_SOURCE})
+  target_link_libraries(lob_gateway PRIVATE lob_engine lob_warnings)
+endif()
+
 # Tests — pulled in via FetchContent once test sources exist.
 file(GLOB LOB_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
 if(LOB_BUILD_TESTS AND LOB_TEST_SOURCES AND LOB_SOURCES)
@@ -50,6 +58,11 @@ if(LOB_BUILD_TESTS AND LOB_TEST_SOURCES AND LOB_SOURCES)
   target_link_libraries(lob_tests PRIVATE lob_engine lob_warnings GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(lob_tests)
+  if(TARGET lob_gateway)
+    add_test(NAME gateway_cli_session
+             COMMAND ${CMAKE_COMMAND} -DGATEWAY=$<TARGET_FILE:lob_gateway> -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_smoke.cmake)
+  endif()
 endif()
 
 # Throughput microbenchmarks (Google Benchmark) — files named bench_*.cpp,

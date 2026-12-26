@@ -12,7 +12,10 @@ and latency percentiles are in place, with cache-level optimization next.
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLOB_BUILD_BENCHMARKS=OFF
 cmake --build build -j
-ctest --test-dir build --output-on-failure      # 26 tests
+ctest --test-dir build --output-on-failure      # 40 unit tests + 1 CLI session test
+
+# Order-entry gateway: text commands in, fills/acks/rejects out
+build/lob_gateway < examples/session.txt
 ```
 
 Needs CMake ≥ 3.20 and a C++20 compiler (GCC or Clang). GoogleTest is downloaded automatically. Benchmarks are below.
@@ -26,7 +29,7 @@ then will measure and optimize it.
 ## What's implemented now
 
 A correctness-first, single-threaded matching core with unit-test coverage
-(26 tests, all passing):
+(26 engine tests, all passing):
 
 - **Integer-tick pricing** — prices are `std::int64_t` ticks, never floating point.
 - **Limit orders** — `submit` crosses against the opposite side and rests any
@@ -44,6 +47,26 @@ A correctness-first, single-threaded matching core with unit-test coverage
 - **Order types and time-in-force** — market orders (cross at any price, never rest),
   and limit orders with GTC (rest remainder), IOC (discard remainder), or FOK
   (all-or-nothing, rejected atomically if not fully fillable).
+
+### Order-entry gateway (`lob_gateway`)
+
+A command-line front end that puts the core behind a validated interface with
+persistence. Details are in [docs/GATEWAY.md](docs/GATEWAY.md).
+
+- **Text protocol** — `NEW <id> <BUY|SELL> <LIMIT|MARKET> <GTC|IOC|FOK> <price> <qty>`,
+  `CANCEL <id>`, `BOOK`. Responses: `FILL`, `ACK ... RESTING|FILLED|EXPIRED|KILLED`,
+  `CANCELED`, and `REJECT <id> <REASON>` with 11 specific reasons.
+- **Validation the core doesn't do** — rejects reused order IDs (which would otherwise
+  corrupt the core's cancel index, see Known limitations), zero quantities, non-positive
+  limit prices, `MARKET GTC`, and malformed numbers.
+- **Write-ahead journal and replay** — each accepted command is appended and flushed
+  before its response is produced. On restart, `--journal FILE` replays the file through
+  the same code path. Matching is deterministic, so the book comes back identical,
+  including time priority. A torn last line from a crash is detected and trimmed.
+- **Tests** — 14 gateway tests (parsing, acks per time-in-force, rejects, journal
+  contents, replay equivalence, torn-tail recovery, corrupt-journal failure), plus a
+  ctest run that compares the CLI's output for `examples/session.txt` with a checked-in
+  transcript.
 
 Not yet implemented (deliberately, in later stages): the cache-optimized flat-array
 book, an arena/object-pool allocator, concurrency, and stop/iceberg order types.
@@ -175,9 +198,20 @@ are noisy, so treat those results as a reproducibility check, not a headline.
 
 ## Known limitations
 
-- **Duplicate order IDs are not rejected.** If an order is submitted with the ID of an order that is still resting, both rest, but the
+- **The core does not reject duplicate order IDs.** If an order is submitted with the ID of an order that is still resting, both rest, but the
   index keeps only the first. The second order then can't be cancelled, and `resting_order_count()` under-counts.
-  The fix is to validate at `submit` (reject or replace) and report the outcome to the caller.
-- Zero-quantity orders are accepted and silently do nothing.
-- Single-threaded, in-process library only: no network/order-entry interface, persistence or market-data output yet.
+  The fix is to validate at `submit` (reject or replace) and report the outcome to the caller. The gateway rejects
+  reused IDs before they reach the core, but the core itself is still unprotected.
+- The core also accepts zero-quantity orders, which do nothing. Code that calls `OrderBook` directly must validate
+  its input, as the gateway does.
+- The gateway reads stdin, with no network transport. A TCP front end would reuse `Gateway::handle` unchanged.
+- The journal is flushed to the OS (`fflush`) on each write, so it survives a process crash, but there is no `fsync`, so it
+  can lose recent writes on power loss. It also grows without bound: there are no snapshots or compaction yet.
+- No market-data output. Single-threaded.
 - Benchmarks are microbenchmarks of the matching core, not end-to-end latency.
+
+## Development and attribution
+
+The order-entry gateway (`protocol.*`, `gateway.*`, `tools/lob_gateway.cpp`, `tests/test_gateway.cpp`,
+`docs/GATEWAY.md`), the benchmark-reproduction notes and the manual benchmark workflow were written with
+AI assistance (Claude Code) in December 2026, on top of the existing matching core.
