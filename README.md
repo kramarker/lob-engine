@@ -138,9 +138,9 @@ overhead" row; operation rows are reported gross (timer cost included).
 
 ## Results — baseline (`std::map` book)
 
-**Benchmark numbers depend heavily on the machine and toolchain.** The tables below were measured on my Dell
-Inspiron 16 laptop. See [Reproducing the numbers](#reproducing-the-numbers) for a later re-run with a different
-toolchain, and for a CI job anyone can run.
+**Benchmark numbers depend heavily on the OS and toolchain.** The tables below were measured under Linux on my
+Dell Inspiron 16 Plus laptop. See [Reproducing the numbers](#reproducing-the-numbers) for a Windows re-run on the
+same laptop, and for a CI job anyone can run.
 
 These are **baseline** numbers for the correctness-first `std::map`-of-levels
 implementation, recorded to anchor later optimization work — *not* a tuned result.
@@ -158,7 +158,7 @@ orders. Throughput in millions of orders/sec; expect a few % run-to-run variance
 
 Per-operation latency for the `std::map` book, measured with the TSC harness
 described above. Single-threaded, g++ 16.1.0, `-O3 -DNDEBUG`, 100,000 resting
-orders and 100,000 timed operations per scenario, on the Dell Inspiron 16 (TSC at 3.19 GHz).
+orders and 100,000 timed operations per scenario, under Linux on the Dell Inspiron 16 Plus (TSC at 3.19 GHz).
 Figures in nanoseconds per operation.
 
 | Operation | p50 | p90 | p99 | p99.9 | Notes |
@@ -177,20 +177,20 @@ before/after against that implementation is the next benchmarking milestone.
 
 ### Reproducing the numbers
 
-A December 2026 re-run on a Dell Inspiron 16 Plus 7640 (Intel Core Ultra 7 155H, Windows 11, MinGW-w64 GCC 16.2,
-`-O3 -DNDEBUG`) gave much lower absolute figures. The relative costs were the same, and cancel was still the slowest
-path:
+A December 2026 re-run on the **same laptop** (Dell Inspiron 16 Plus 7640, Intel Core Ultra 7 155H), but under
+Windows 11 with MinGW-w64 GCC 16.2 (`-O3 -DNDEBUG`), gave much lower absolute figures. The relative costs were the
+same, and cancel was still the slowest path:
 
-| | Table above | Dec 2026 re-run, Windows/MinGW (wall-clock) |
+| | Table above (Linux, glibc) | Same laptop, Windows/MinGW (wall-clock) |
 |---|---|---|
 | `BM_RestingInsert` 10k | 73.1 M/s | ~5.4 M/s |
 | `BM_CrossingFullMatch` 10k | 35.4 M/s | ~6.6 M/s |
 | `BM_MixedWorkload` 10k | 18.3 M/s | ~3.2 M/s |
 | cancel p50 (gross) | 159 ns | 822 ns |
 
-The hardware is similar, so the gap mostly comes from the software environment:
+The hardware is identical, so the gap comes from the software environment:
 - This book allocates a node per order and per level (`std::map`, `std::deque`), so allocator speed dominates. The
-  MinGW/Windows heap is much slower for this pattern than glibc's.
+  MinGW/Windows heap is much slower for this small-allocation pattern than glibc's malloc.
 - Laptop power management and background load.
 - Google Benchmark's CPU-time counter is coarse on Windows.
 
