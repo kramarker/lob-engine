@@ -138,8 +138,9 @@ overhead" row; operation rows are reported gross (timer cost included).
 
 ## Results — baseline (`std::map` book)
 
-**Benchmark numbers depend heavily on the machine.** The tables below are one machine's measurements. See
-[Reproducing the numbers](#reproducing-the-numbers) for a second machine, and for a CI job anyone can run.
+**Benchmark numbers depend heavily on the machine and toolchain.** The tables below were measured on my Dell
+Inspiron 16 laptop. See [Reproducing the numbers](#reproducing-the-numbers) for a later re-run with a different
+toolchain, and for a CI job anyone can run.
 
 These are **baseline** numbers for the correctness-first `std::map`-of-levels
 implementation, recorded to anchor later optimization work — *not* a tuned result.
@@ -157,7 +158,7 @@ orders. Throughput in millions of orders/sec; expect a few % run-to-run variance
 
 Per-operation latency for the `std::map` book, measured with the TSC harness
 described above. Single-threaded, g++ 16.1.0, `-O3 -DNDEBUG`, 100,000 resting
-orders and 100,000 timed operations per scenario, on a 3.19 GHz x86-64 machine.
+orders and 100,000 timed operations per scenario, on the Dell Inspiron 16 (TSC at 3.19 GHz).
 Figures in nanoseconds per operation.
 
 | Operation | p50 | p90 | p99 | p99.9 | Notes |
@@ -176,19 +177,21 @@ before/after against that implementation is the next benchmarking milestone.
 
 ### Reproducing the numbers
 
-A second run on a different machine (Windows 11 laptop, MinGW-w64 GCC 16.2, `-O3 -DNDEBUG`, December 2026)
-gave much lower absolute figures. The relative costs were the same, and cancel was still the slowest path:
+A December 2026 re-run on a Dell Inspiron 16 Plus 7640 (Intel Core Ultra 7 155H, Windows 11, MinGW-w64 GCC 16.2,
+`-O3 -DNDEBUG`) gave much lower absolute figures. The relative costs were the same, and cancel was still the slowest
+path:
 
-| | Table above | Windows laptop (wall-clock) |
+| | Table above | Dec 2026 re-run, Windows/MinGW (wall-clock) |
 |---|---|---|
 | `BM_RestingInsert` 10k | 73.1 M/s | ~5.4 M/s |
 | `BM_CrossingFullMatch` 10k | 35.4 M/s | ~6.6 M/s |
 | `BM_MixedWorkload` 10k | 18.3 M/s | ~3.2 M/s |
 | cancel p50 (gross) | 159 ns | 822 ns |
 
-Likely reasons:
-- This book allocates a node per order and per level (`std::map`, `std::deque`), so allocator speed dominates. The Windows heap is much slower here than glibc's.
-- Laptop power management.
+The hardware is similar, so the gap mostly comes from the software environment:
+- This book allocates a node per order and per level (`std::map`, `std::deque`), so allocator speed dominates. The
+  MinGW/Windows heap is much slower for this pattern than glibc's.
+- Laptop power management and background load.
 - Google Benchmark's CPU-time counter is coarse on Windows.
 
 This is itself an argument for the planned arena allocator and flat layout. To get comparable numbers on
@@ -212,6 +215,7 @@ are noisy, so treat those results as a reproducibility check, not a headline.
 
 ## Development and attribution
 
-The order-entry gateway (`protocol.*`, `gateway.*`, `tools/lob_gateway.cpp`, `tests/test_gateway.cpp`,
-`docs/GATEWAY.md`), the benchmark-reproduction notes and the manual benchmark workflow were written with
-AI assistance (Claude Code) in December 2026, on top of the existing matching core.
+I designed and wrote the matching engine, its tests and the benchmark harnesses. The December 2026 order-entry
+gateway (`protocol.*`, `gateway.*`, `tools/lob_gateway.cpp`, `tests/test_gateway.cpp`, `docs/GATEWAY.md`) and the
+benchmark-reproduction notes were developed with AI assistance (Claude Code). I manually reviewed, tested and
+verified them.
