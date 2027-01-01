@@ -1,8 +1,8 @@
-# lob-engine
+﻿# lob-engine
 
 ![ci](https://github.com/kramarker/lob-engine/actions/workflows/ci.yml/badge.svg)
 
-A limit order book matching engine in C++ — ingests buy/sell orders, matches them
+A limit order book matching engine in C++ â€” ingests buy/sell orders, matches them
 against a price-time-priority book, and emits fills. The matching core, not a UI or
 a trading strategy. Designed for throughput and latency work; baseline throughput benchmarks
 and latency percentiles are in place, with cache-level optimization next.
@@ -18,7 +18,7 @@ ctest --test-dir build --output-on-failure      # 40 unit tests + 1 CLI session 
 build/lob_gateway < examples/session.txt
 ```
 
-Needs CMake ≥ 3.20 and a C++20 compiler (GCC or Clang). GoogleTest is downloaded automatically. Benchmarks are below.
+Needs CMake â‰¥ 3.20 and a C++20 compiler (GCC or Clang). GoogleTest is downloaded automatically. Benchmarks are below.
 
 ## Problem
 
@@ -31,20 +31,20 @@ then will measure and optimize it.
 A correctness-first, single-threaded matching core with unit-test coverage
 (26 engine tests, all passing):
 
-- **Integer-tick pricing** — prices are `std::int64_t` ticks, never floating point.
-- **Limit orders** — `submit` crosses against the opposite side and rests any
+- **Integer-tick pricing** â€” prices are `std::int64_t` ticks, never floating point.
+- **Limit orders** â€” `submit` crosses against the opposite side and rests any
   remainder.
 - **Buy- and sell-side matching** with price improvement going to the aggressing taker
   (execution happens at the resting maker's price).
-- **Partial fills** — both an incoming order partly filling a resting order, and an
+- **Partial fills** â€” both an incoming order partly filling a resting order, and an
   incoming order sweeping multiple resting orders and resting its leftover.
-- **Price-time priority** — best price first (across levels) and FIFO within a price
+- **Price-time priority** â€” best price first (across levels) and FIFO within a price
   level, with the within-level invariant checked by assertion on insertion.
-- **Cancellation** — `cancel(id)` removes a resting order, backed by an
+- **Cancellation** â€” `cancel(id)` removes a resting order, backed by an
   `id -> location` index. In this map-of-deques layout the lookup is O(1) but the
   removal within a level is a linear scan; the flat implementation (later) makes it
   O(1).
-- **Order types and time-in-force** — market orders (cross at any price, never rest),
+- **Order types and time-in-force** â€” market orders (cross at any price, never rest),
   and limit orders with GTC (rest remainder), IOC (discard remainder), or FOK
   (all-or-nothing, rejected atomically if not fully fillable).
 
@@ -53,24 +53,24 @@ A correctness-first, single-threaded matching core with unit-test coverage
 A command-line front end that puts the core behind a validated interface with
 persistence. Details are in [docs/GATEWAY.md](docs/GATEWAY.md).
 
-- **Text protocol** — `NEW <id> <BUY|SELL> <LIMIT|MARKET> <GTC|IOC|FOK> <price> <qty>`,
+- **Text protocol** â€” `NEW <id> <BUY|SELL> <LIMIT|MARKET> <GTC|IOC|FOK> <price> <qty>`,
   `CANCEL <id>`, `BOOK`. Responses: `FILL`, `ACK ... RESTING|FILLED|EXPIRED|KILLED`,
   `CANCELED`, and `REJECT <id> <REASON>` with 11 specific reasons.
-- **Validation the core doesn't do** — rejects reused order IDs (which would otherwise
+- **Validation the core doesn't do** â€” rejects reused order IDs (which would otherwise
   corrupt the core's cancel index, see Known limitations), zero quantities, non-positive
   limit prices, `MARKET GTC`, and malformed numbers.
-- **Write-ahead journal and replay** — each accepted command is appended and flushed
+- **Write-ahead journal and replay** â€” each accepted command is appended and flushed
   before its response is produced. On restart, `--journal FILE` replays the file through
   the same code path. Matching is deterministic, so the book comes back identical,
   including time priority. A torn last line from a crash is detected and trimmed.
-- **Tests** — 14 gateway tests (parsing, acks per time-in-force, rejects, journal
+- **Tests** â€” 14 gateway tests (parsing, acks per time-in-force, rejects, journal
   contents, replay equivalence, torn-tail recovery, corrupt-journal failure), plus a
   ctest run that compares the CLI's output for `examples/session.txt` with a checked-in
   transcript.
 
 Not yet implemented (deliberately, in later stages): the cache-optimized flat-array
 book, an arena/object-pool allocator, concurrency, and stop/iceberg order types.
-(Baseline benchmarks exist — see Results below.)
+(Baseline benchmarks exist â€” see Results below.)
 
 ## Architecture
 
@@ -78,7 +78,7 @@ book, an arena/object-pool allocator, concurrency, and stop/iceberg order types.
   FIFO `std::deque` of resting orders. **This baseline `std::map` version is what
   exists today.** A custom flat-array / intrusive-linked-list version comes later,
   once profiling shows why the map version is slow (cache misses from pointer
-  chasing — that's the lesson).
+  chasing â€” that's the lesson).
 - Single-threaded core first (correctness); a lock-free SPSC queue on the ingestion
   path comes later.
 
@@ -90,7 +90,7 @@ book, an arena/object-pool allocator, concurrency, and stop/iceberg order types.
 
 ## Stack
 
-C++20 · CMake · GoogleTest · Google Benchmark · ASan/UBSan (in CI) · (later: `perf`)
+C++20 Â· CMake Â· GoogleTest Â· Google Benchmark Â· ASan/UBSan (in CI) Â· (later: `perf`)
 
 ## Build & test
 
@@ -102,7 +102,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Toolchain: CMake ≥ 3.20 · a C++20 compiler · `clang-format` for style. Build with
+Toolchain: CMake â‰¥ 3.20 Â· a C++20 compiler Â· `clang-format` for style. Build with
 `-DLOB_ENABLE_SANITIZERS=ON` for ASan/UBSan during development.
 
 ## Benchmarks
@@ -130,20 +130,20 @@ cmake --build cmake-build-release --target lob_latency -j
 ./cmake-build-release/lob_latency 200000 200000
 ```
 
-The operations take tens of nanoseconds — finer than `steady_clock` resolves — so
+The operations take tens of nanoseconds â€” finer than `steady_clock` resolves â€” so
 the harness times each one with the x86 TSC (`rdtsc`/`rdtscp`, `lfence`-serialized),
 calibrated to nanoseconds against `steady_clock` at startup. It is x86-64 specific
 and GCC/Clang only. The rdtsc pair's own cost is measured and printed as a "timer
 overhead" row; operation rows are reported gross (timer cost included).
 
-## Results — baseline (`std::map` book)
+## Results â€” baseline (`std::map` book)
 
 **Benchmark numbers depend heavily on the OS and toolchain.** The tables below were measured under Linux on my
 Dell Inspiron 16 Plus laptop. See [Reproducing the numbers](#reproducing-the-numbers) for a Windows re-run on the
 same laptop, and for a CI job anyone can run.
 
 These are **baseline** numbers for the correctness-first `std::map`-of-levels
-implementation, recorded to anchor later optimization work — *not* a tuned result.
+implementation, recorded to anchor later optimization work â€” *not* a tuned result.
 Single-threaded, g++ 16.1.0, `-O3 -DNDEBUG`, batch sizes of 1,000 and 10,000
 orders. Throughput in millions of orders/sec; expect a few % run-to-run variance.
 
@@ -168,10 +168,10 @@ Figures in nanoseconds per operation.
 | crossing match | 45 | 53 | 106 | ~240 | cross detect, one fill, pop maker |
 | cancel | 159 | 213 | 310 | ~1200 | index lookup + in-level scan; the map layout's weak spot |
 
-p50–p99 are stable to a few ns run-to-run; p99.9 and max swing with OS scheduling
+p50â€“p99 are stable to a few ns run-to-run; p99.9 and max swing with OS scheduling
 (a single preempted sample shows up as a multi-microsecond max) and should be read
 as order-of-magnitude tail indicators, not precise figures. Cancellation is the
-slowest path — the linear in-level scan and the map/deque pointer chasing are
+slowest path â€” the linear in-level scan and the map/deque pointer chasing are
 exactly what the cache-optimized book (still to come) is meant to remove. A
 before/after against that implementation is the next benchmarking milestone.
 
@@ -195,7 +195,7 @@ The hardware is identical, so the gap comes from the software environment:
 - Google Benchmark's CPU-time counter is coarse on Windows.
 
 This is itself an argument for the planned arena allocator and flat layout. To get comparable numbers on
-Linux, run the **bench** workflow (Actions → bench → Run workflow). It builds in Release on a GitHub-hosted
+Linux, run the **bench** workflow (Actions â†’ bench â†’ Run workflow). It builds in Release on a GitHub-hosted
 runner and writes the CPU model, compiler, throughput and latency tables to the job summary. Shared runners
 are noisy, so treat those results as a reproducibility check, not a headline.
 
@@ -219,7 +219,5 @@ I designed and wrote the matching engine, its tests and the benchmark harnesses.
 gateway (`protocol.*`, `gateway.*`, `tools/lob_gateway.cpp`, `tests/test_gateway.cpp`, `docs/GATEWAY.md`) and the
 benchmark-reproduction notes were developed with AI assistance (Claude Code). I manually reviewed, tested and
 verified them.
-
-*Note: Commit dates reflect an approximate development timeline reconstructed after migrating from a previous account.*
 
 *Note: Commit dates reflect an approximate development timeline reconstructed after migrating from a previous account.*
