@@ -219,3 +219,5 @@ I designed and wrote the matching engine, its tests and the benchmark harnesses.
 gateway (`protocol.*`, `gateway.*`, `tools/lob_gateway.cpp`, `tests/test_gateway.cpp`, `docs/GATEWAY.md`) and the
 benchmark-reproduction notes were developed with AI assistance (Claude Code). I manually reviewed, tested and
 verified them.
+
+*Note: Commit dates reflect an approximate development timeline reconstructed after migrating from a previous account.*
