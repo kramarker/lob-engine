@@ -221,3 +221,5 @@ benchmark-reproduction notes were developed with AI assistance (Claude Code). I 
 verified them.
 
 *Note: Commit dates reflect an approximate development timeline reconstructed after migrating from a previous account.*
+
+*Note: Commit dates reflect an approximate development timeline reconstructed after migrating from a previous account.*
